@@ -76,6 +76,9 @@ export default function AdminPage() {
   const [cloning, setCloning] = useState(false);
   const [cloneMsg, setCloneMsg] = useState("");
   const [cloneResult, setCloneResult] = useState<{ id: string; title: string } | null>(null);
+  const [auditionText, setAuditionText] = useState("你好，这是用这个音色合成的一段试听，效果如何？");
+  const [auditionUrl, setAuditionUrl] = useState("");
+  const [auditioning, setAuditioning] = useState(false);
 
   useEffect(() => {
     checkAuth();
@@ -290,11 +293,39 @@ export default function AdminPage() {
       if (!r.ok) throw new Error(d.error || d.detail || "克隆失败");
       setCloneResult({ id: d.id, title: d.title });
       setCloneMsg("克隆成功 ✓ 新音色 ID 已生成，可复制填入默认音色");
+      setAuditionUrl("");
       setCloneFile(null);
     } catch (e: any) {
       setCloneMsg("错误：" + (e?.message || String(e)));
     } finally {
       setCloning(false);
+    }
+  }
+
+  async function audition(voiceId: string) {
+    setAuditioning(true);
+    setAuditionUrl("");
+    setCloneMsg("");
+    try {
+      const r = await fetch("/api/admin/preview-voice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: cloneProvider || activeProvider,
+          voice: voiceId,
+          text: auditionText,
+        }),
+      });
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        throw new Error(d.error || d.detail || `试听失败 (${r.status})`);
+      }
+      const blob = await r.blob();
+      setAuditionUrl(URL.createObjectURL(blob));
+    } catch (e: any) {
+      setCloneMsg("试听错误：" + (e?.message || String(e)));
+    } finally {
+      setAuditioning(false);
     }
   }
 
@@ -522,6 +553,30 @@ export default function AdminPage() {
               </span>
             )}
           </div>
+
+          {/* 克隆后即时试听 */}
+          {cloneResult && (
+            <div style={{ marginTop: 14, paddingTop: 14, borderTop: "1px solid var(--border)" }}>
+              <label>试听文本（用新音色合成验证效果）</label>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input
+                  value={auditionText}
+                  onChange={(e) => setAuditionText(e.target.value)}
+                  placeholder="输入试听文本"
+                />
+                <button
+                  className="btn small"
+                  onClick={() => audition(cloneResult.id)}
+                  disabled={auditioning}
+                  style={{ whiteSpace: "nowrap" }}
+                >
+                  {auditioning ? "合成中…" : "试听新音色"}
+                </button>
+              </div>
+              {auditionUrl && <audio src={auditionUrl} controls autoPlay style={{ marginTop: 10 }} />}
+            </div>
+          )}
+
           {cloneMsg && (
             <div
               className="notice"
@@ -547,9 +602,14 @@ export default function AdminPage() {
                     {v.id} · {(v.languages || []).join(", ") || "未知语言"} · {v.visibility}
                   </div>
                 </div>
-                <button className="btn ghost small" onClick={() => navigator.clipboard?.writeText(v.id)}>
-                  复制 ID
-                </button>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button className="btn ghost small" onClick={() => audition(v.id)} disabled={auditioning}>
+                    试听
+                  </button>
+                  <button className="btn ghost small" onClick={() => navigator.clipboard?.writeText(v.id)}>
+                    复制 ID
+                  </button>
+                </div>
               </div>
             ))}
           </div>
