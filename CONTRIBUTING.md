@@ -21,11 +21,10 @@ npm run dev                    # http://localhost:3000
 提交前请确保：
 
 ```bash
-npm run lint
 npm run build
 ```
 
-两者都通过再提 PR。
+构建通过再提 PR（build 会跑类型检查；CI 也只跑 build）。
 
 ## 新增一个供应商（最常见的贡献）
 
