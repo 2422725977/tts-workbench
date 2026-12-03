@@ -15,6 +15,7 @@
   - **运行时配置**：在线调整单段最大字数、并发段数、未登录/登录字数上限（内存级，重启恢复默认）
 - 🎭 **情绪控制**：s3-pro / drama-3 支持 `[happy]` 等方括号情绪标签
 - 📜 **长文自动分段**：超长文本按语义边界（句末标点优先）自动切段，并发合成后拼接（MP3/WAV 支持）
+  - 有 ffmpeg 时用 `ffmpeg -c copy` **无损合并**（无间隙）；无 ffmpeg（如 Serverless）自动回退字节拼接
 
 ## 快速开始
 
@@ -42,6 +43,7 @@ npm run dev
 | `USER_MAX_CHARS` | 登录用户单次字数上限 | `5000` |
 | `CHUNK_MAX` | 长文分段单段最大字数 | `500` |
 | `CONCURRENCY` | 分段合成并发数 | `3` |
+| `FFMPEG_PATH` | ffmpeg 可执行文件路径（可选） | PATH 中的 `ffmpeg` |
 | `ADMIN_PASSWORD` | 控制台登录密码（**务必修改**） | `change-me-please` |
 | `SESSION_SECRET` | 会话签名密钥（**务必修改为长随机串**） | — |
 

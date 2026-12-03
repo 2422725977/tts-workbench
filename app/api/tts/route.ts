@@ -4,9 +4,61 @@ import { rateLimit, clientKey } from "@/lib/guard";
 import { recordUsage } from "@/lib/usage";
 import { splitText } from "@/lib/split";
 import { getConfig } from "@/lib/config";
+import { execFile } from "child_process";
+import { promisify } from "util";
+import { promises as fs } from "fs";
+import os from "os";
+import path from "path";
+
+const execFileP = promisify(execFile);
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
+
+// ffmpeg 是否可用（懒检测，缓存结果）
+let ffmpegAvailable: boolean | null = null;
+async function hasFfmpeg(): Promise<boolean> {
+  if (ffmpegAvailable !== null) return ffmpegAvailable;
+  try {
+    await execFileP(process.env.FFMPEG_PATH || "ffmpeg", ["-version"], { timeout: 5000 });
+    ffmpegAvailable = true;
+  } catch {
+    ffmpegAvailable = false;
+  }
+  return ffmpegAvailable;
+}
+
+/**
+ * 用 ffmpeg concat demuxer 无损合并多段音频（同编码参数）。
+ * 返回合并后的字节；失败抛错，由调用方回退到字节拼接。
+ */
+async function concatWithFfmpeg(buffers: ArrayBuffer[], format: string): Promise<Uint8Array> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tts-"));
+  const ext = format === "wav" ? "wav" : format === "opus" ? "opus" : "mp3";
+  try {
+    const listLines: string[] = [];
+    for (let i = 0; i < buffers.length; i++) {
+      const f = path.join(dir, `part_${String(i).padStart(4, "0")}.${ext}`);
+      await fs.writeFile(f, Buffer.from(buffers[i]));
+      // concat demuxer 需要转义单引号
+      listLines.push(`file '${f.replace(/'/g, "'\\''")}'`);
+    }
+    const listFile = path.join(dir, "list.txt");
+    await fs.writeFile(listFile, listLines.join("\n"), "utf8");
+    const outFile = path.join(dir, `out.${ext}`);
+
+    // -c copy 无损复制流，不重新编码
+    await execFileP(
+      process.env.FFMPEG_PATH || "ffmpeg",
+      ["-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", outFile],
+      { timeout: 60000, maxBuffer: 64 * 1024 * 1024 }
+    );
+    const out = await fs.readFile(outFile);
+    return new Uint8Array(out);
+  } finally {
+    fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
 
 async function synthChunk(
   apiKey: string,
@@ -174,13 +226,24 @@ export async function POST(req: NextRequest) {
     );
 
     let audio: Uint8Array;
-    if (format === "wav") {
-      audio = concatWav(buffers);
+    let mergedBy = "byte";
+    if (buffers.length === 1) {
+      audio = new Uint8Array(buffers[0]);
     } else if (format === "opus") {
       // opus/ogg 多段拼接兼容性差，返回第一段并提示
       audio = new Uint8Array(buffers[0]);
+    } else if (await hasFfmpeg()) {
+      // 优先用 ffmpeg 无损合并
+      try {
+        audio = await concatWithFfmpeg(buffers, format);
+        mergedBy = "ffmpeg";
+      } catch {
+        // ffmpeg 失败，回退字节拼接
+        audio = format === "wav" ? concatWav(buffers) : concatMp3(buffers);
+      }
     } else {
-      audio = concatMp3(buffers);
+      // 无 ffmpeg（如 Serverless），回退字节拼接
+      audio = format === "wav" ? concatWav(buffers) : concatMp3(buffers);
     }
 
     recordUsage({
@@ -204,6 +267,7 @@ export async function POST(req: NextRequest) {
         "Content-Length": String(audio.byteLength),
         "Cache-Control": "no-store",
         "X-Chunks": String(chunks.length),
+        "X-Merged-By": mergedBy,
       },
     });
   } catch (e: any) {

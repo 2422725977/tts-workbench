@@ -76,11 +76,17 @@ export default function HomePage() {
         throw new Error(data.error || `请求失败 (${res.status})`);
       }
       const chunks = res.headers.get("X-Chunks");
+      const mergedBy = res.headers.get("X-Merged-By");
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       setAudioUrl(url);
       setFileName(`tts-${Date.now()}.${format}`);
-      setChunkInfo(chunks && Number(chunks) > 1 ? `已自动分段合成（共 ${chunks} 段）` : "");
+      if (chunks && Number(chunks) > 1) {
+        const how = mergedBy === "ffmpeg" ? "ffmpeg 无损合并" : "字节拼接";
+        setChunkInfo(`已自动分段合成（共 ${chunks} 段，${how}）`);
+      } else {
+        setChunkInfo("");
+      }
       setTimeout(() => audioRef.current?.play().catch(() => {}), 100);
     } catch (e: any) {
       setError(e?.message || String(e));
