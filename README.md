@@ -1,90 +1,106 @@
-# Fish TTS 工作台
+# 通用 TTS 工作台
 
-基于 [Fish Audio](https://fish.audio) 的文字转语音 Web 工作台。包含**用户前台**（输入文字 → 合成语音 → 播放/下载）和**内部控制台**（用量统计、音色管理、请求日志），未登录用户单次合成限制 1000 字。
+一个可**自由切换多家 TTS 供应商**的文字转语音 Web 工作台。包含**用户前台**（输入文字 → 合成语音 → 播放/下载）和**内部控制台**（供应商管理、用量统计、音色管理、请求日志），未登录用户单次合成限制 1000 字。
+
+内置供应商：**Fish Audio / OpenAI（兼容）/ ElevenLabs / Azure 语音 / MiniMax / 自定义 HTTP**，并可随时在控制台切换与配置。
+
+## 架构
+
+```
+前台/接口  ──►  /api/tts  ──►  providerStore(当前供应商+配置)  ──►  providers/<id>.synthesize()
+                                                                    │
+控制台 ──► /api/admin/providers（切换/配置）  /api/admin/voices（音色）  /api/admin/preview（试听）
+```
+
+- 每家供应商在 `lib/providers/<id>.ts` 实现统一接口 `TtsProvider`：`synthesize(cfg, params)` 与可选 `listVoices(cfg)`。
+- `lib/providers/index.ts` 是注册表；新增供应商只需加一个文件 + 注册一行。
+- 供应商配置（密钥、baseUrl、默认音色）由 `lib/providerStore.ts` 统一管理，控制台在线编辑，密钥脱敏显示。
 
 ## 功能
 
-- 🎙 **文字转语音**：输入文本，选择语速 / 情绪 / 输出格式（MP3 / WAV / Opus），一键合成并试听、下载
+- 🎙 **文字转语音**：输入文本，选择语速 / 模型 / 情绪 / 输出格式，一键合成试听、下载
+- 🔀 **多供应商切换**：控制台一键切换当前供应商，各自独立配置密钥与默认音色
+- ➕ **自定义 HTTP 供应商**：填 URL / 方法 / Header / Body 模板（`{{text}} {{voice}} {{speed}} {{format}} {{model}}` 占位），接入任意未内置的 TTS 接口
+- 🎧 **控制台试听**：对任意已配置供应商直接合成一句试听，验证密钥/接口是否可用
 - 🔒 **访问控制**：未登录用户单次最多 **1000 字**（`GUEST_MAX_CHARS` 可调），登录/管理员额度更高
-- 🛡 **API Key 安全**：Fish Audio 的 API Key 只存在服务端环境变量，前端永远拿不到
-- 🚦 **限流**：每个 IP / 用户每分钟最多 10 次合成，防刷
+- 🛡 **密钥安全**：所有 API Key 只存在服务端，前端永远拿不到
+- 🚦 **限流**：每个 IP / 用户每分钟最多 10 次合成
 - 🧭 **内部控制台**（`/admin`，密码登录）：
-  - 用量概览（总请求、总字数、失败数、额度、模型）
-  - 拉取并查看 Fish 账号下的音色列表，复制 `reference_id`
-  - 最近请求日志（时间、身份、字数、耗时、状态、IP）
-  - **运行时配置**：在线调整单段最大字数、并发段数、未登录/登录字数上限（内存级，重启恢复默认）
-- 🎭 **情绪控制**：s3-pro / drama-3 支持 `[happy]` 等方括号情绪标签
-- 📜 **长文自动分段**：超长文本按语义边界（句末标点优先）自动切段，并发合成后拼接（MP3/WAV 支持）
-  - 有 ffmpeg 时用 `ffmpeg -c copy` **无损合并**（无间隙）；无 ffmpeg（如 Serverless）自动回退字节拼接
+  - 供应商管理（切换、编辑配置、试听、拉音色）
+  - 用量概览（总请求、总字数、失败数、额度）
+  - 最近请求日志（时间、身份、字数、音色、耗时、状态、IP）
+  - 运行时配置（单段字数、并发段数、字数上限，内存级）
+- 📜 **长文自动分段**：超长文本按语义边界切段并发合成后拼接；有 ffmpeg 时 `-c copy` 无损合并，否则回退字节拼接（MP3/WAV）
 
 ## 快速开始
 
 ```bash
-# 1. 安装依赖
 npm install
-
-# 2. 配置环境变量
 cp .env.example .env.local
-# 编辑 .env.local，填入 FISH_API_KEY、FISH_DEFAULT_REFERENCE_ID、ADMIN_PASSWORD 等
-
-# 3. 本地运行
+# 编辑 .env.local：填 TTS_PROVIDER、对应供应商密钥、ADMIN_PASSWORD、SESSION_SECRET
 npm run dev
-# 打开 http://localhost:3000 （前台）  http://localhost:3000/admin （控制台）
+# 前台 http://localhost:3000   控制台 http://localhost:3000/admin
 ```
+
+> 也可以只配 `ADMIN_PASSWORD` 与 `SESSION_SECRET`，登录控制台后在「供应商管理」里在线填密钥。
 
 ## 环境变量
 
 | 变量 | 说明 | 默认 |
 |---|---|---|
-| `FISH_API_KEY` | Fish Audio API Key（**必填**，仅服务端） | — |
-| `FISH_MODEL` | TTS 模型 | `s3-pro` |
-| `FISH_DEFAULT_REFERENCE_ID` | 默认音色 model id | — |
+| `TTS_PROVIDER` | 当前启用的供应商 `fish\|openai\|elevenlabs\|azure\|minimax\|custom` | `fish` |
+| `FISH_API_KEY` / `FISH_BASE_URL` / `FISH_DEFAULT_REFERENCE_ID` | Fish Audio 配置 | — |
+| `OPENAI_API_KEY` / `OPENAI_BASE_URL` | OpenAI 兼容接口 | — |
+| `ELEVENLABS_API_KEY` / `ELEVENLABS_BASE_URL` | ElevenLabs | — |
+| `AZURE_SPEECH_KEY` / `AZURE_SPEECH_ENDPOINT` | Azure 语音 | — |
+| `MINIMAX_API_KEY` / `MINIMAX_BASE_URL` | MiniMax | — |
 | `GUEST_MAX_CHARS` | 未登录单次字数上限 | `1000` |
 | `USER_MAX_CHARS` | 登录用户单次字数上限 | `5000` |
 | `CHUNK_MAX` | 长文分段单段最大字数 | `500` |
 | `CONCURRENCY` | 分段合成并发数 | `3` |
-| `FFMPEG_PATH` | ffmpeg 可执行文件路径（可选） | PATH 中的 `ffmpeg` |
-| `ADMIN_PASSWORD` | 控制台登录密码（**务必修改**） | `change-me-please` |
-| `SESSION_SECRET` | 会话签名密钥（**务必修改为长随机串**） | — |
+| `FFMPEG_PATH` | ffmpeg 路径（可选） | PATH 中的 `ffmpeg` |
+| `ADMIN_PASSWORD` | 控制台登录密码（**务必修改**） | — |
+| `SESSION_SECRET` | 会话签名密钥（**务必改为长随机串**） | — |
 
 ## 目录结构
 
 ```
 tts-workbench/
 ├── app/
-│   ├── page.tsx              # 用户前台
-│   ├── admin/page.tsx        # 内部控制台
-│   ├── layout.tsx
-│   ├── globals.css
+│   ├── page.tsx                 # 用户前台
+│   ├── admin/page.tsx           # 内部控制台（供应商管理/统计/日志）
 │   └── api/
-│       ├── tts/route.ts      # 合成代理（字数校验 + 限流 + 转发 Fish）
-│       ├── me/route.ts       # 当前会话与额度
+│       ├── tts/route.ts         # 合成代理（字数校验 + 限流 + 调当前供应商 + 分段合并）
+│       ├── me/route.ts          # 当前会话、额度、供应商能力
 │       └── admin/
-│           ├── login/route.ts
-│           ├── logout/route.ts
-│           ├── stats/route.ts    # 用量统计
-│           └── voices/route.ts   # 音色列表
+│           ├── login|logout/route.ts
+│           ├── stats/route.ts       # 用量统计
+│           ├── config/route.ts      # 运行时配置
+│           ├── providers/route.ts   # 供应商列表/切换/配置/重置
+│           ├── voices/route.ts      # 当前供应商音色
+│           └── preview/route.ts     # 试听
 ├── lib/
-│   ├── session.ts            # 签名 Cookie 会话
-│   ├── auth.ts               # 会话读取 + 额度计算
-│   ├── guard.ts              # 限流 + 管理员鉴权
-│   └── usage.ts              # 内存用量统计
+│   ├── providers/               # 各供应商实现 + types + index 注册表
+│   ├── providerStore.ts         # 供应商配置存储（内存级）
+│   ├── audioMerge.ts            # ffmpeg 无损合并 / 字节拼接
+│   ├── session.ts / auth.ts / guard.ts / usage.ts / split.ts / config.ts
 ├── .env.example
-├── package.json
 └── README.md
 ```
 
+## 新增一个供应商
+
+1. 在 `lib/providers/` 新建 `myvendor.ts`，实现 `TtsProvider`（`meta` + `synthesize`，可选 `listVoices`）。
+2. 在 `lib/providers/index.ts` 的 `REGISTRY` 里注册一行。
+3. 控制台「供应商管理」即自动出现该供应商，可配置、切换、试听。
+
 ## 部署
 
-本项目是标准 Next.js 应用，可部署到任意支持 Node 的平台（Vercel / 自建 VPS / Docker）。部署时把上表环境变量配置到平台即可，**不要**把 `.env.local` 提交到仓库。
+标准 Next.js 应用，可部署到 Vercel / 自建 VPS / Docker。把环境变量配到平台即可，**不要**提交 `.env.local`。
 
-- **Vercel**：导入仓库 → Settings → Environment Variables 填变量 → 绑定域名。
-- **VPS**：`npm run build && npm start`，前面挂 Nginx 反代 + HTTPS。
-
-> 注意：`lib/usage.ts` 的统计是**进程内存级**，重启清零。需要持久化请接入 Redis / 数据库。Serverless 平台（如 Vercel）多实例下统计不共享，仅作演示。
+> `lib/usage.ts` 与 `lib/providerStore.ts` 均为**进程内存级**，重启清零；Serverless 多实例不共享。生产持久化请接 Redis / 数据库。
 
 ## 说明
 
-- 长文本请分段合成（Fish 单请求有长度上限）。
-- 音频由 Fish Audio 生成，使用时请遵守其服务条款。
-- 开发/试玩可把 `FISH_MODEL` 设为 `s3-pro-free`（免费额度）。
+- 长文本请分段合成（各供应商单请求有长度上限，已内置自动分段）。
+- 音频由对应供应商生成，使用时请遵守其服务条款。

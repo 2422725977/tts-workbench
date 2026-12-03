@@ -1,48 +1,41 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/guard";
+import { getActiveId, getProviderConfig } from "@/lib/providerStore";
+import { getProvider } from "@/lib/providers";
 
 export const runtime = "nodejs";
 
-/** 拉取当前账号下的音色列表（GET /model）供控制台选择 */
+/** 拉取当前（或指定）供应商的音色列表 */
 export async function GET(req: NextRequest) {
   const denied = requireAdmin(req);
   if (denied) return denied;
 
-  const apiKey = process.env.FISH_API_KEY;
-  if (!apiKey) {
-    return NextResponse.json({ error: "服务端未配置 FISH_API_KEY" }, { status: 500 });
+  const id = req.nextUrl.searchParams.get("provider") || getActiveId();
+  const provider = getProvider(id);
+  if (!provider) {
+    return NextResponse.json({ error: `未知供应商: ${id}` }, { status: 400 });
+  }
+  if (!provider.listVoices) {
+    return NextResponse.json({ error: `供应商「${provider.meta.name}」不支持列出音色` }, { status: 400 });
   }
 
-  const pageSize = req.nextUrl.searchParams.get("page_size") || "50";
-  const pageNumber = req.nextUrl.searchParams.get("page_number") || "1";
-
-  try {
-    const res = await fetch(
-      `https://api.fish.audio/model?page_size=${pageSize}&page_number=${pageNumber}`,
-      {
-        headers: { Authorization: `Bearer ${apiKey}` },
-      }
-    );
-    if (!res.ok) {
-      const t = await res.text();
+  const cfg = getProviderConfig(id);
+  // 校验必填
+  for (const f of provider.meta.fields) {
+    if (f.required && !cfg[f.key]) {
       return NextResponse.json(
-        { error: `获取音色失败 (${res.status})`, detail: t.slice(0, 300) },
-        { status: res.status }
+        { error: `缺少必填配置：${f.label}，请先在控制台填写并保存` },
+        { status: 400 }
       );
     }
-    const data = await res.json();
-    // 归一化：只保留前端需要的字段
-    const items = (data.items || []).map((m: any) => ({
-      id: m._id || m.id,
-      title: m.title || m.name || "(未命名)",
-      languages: m.languages || [],
-      visibility: m.visibility || "",
-      samples: m.samples?.length || 0,
-    }));
-    return NextResponse.json({ items, total: data.total ?? items.length });
+  }
+
+  try {
+    const voices = await provider.listVoices(cfg);
+    return NextResponse.json({ items: voices, total: voices.length, provider: id });
   } catch (e: any) {
     return NextResponse.json(
-      { error: "请求音色列表失败", detail: String(e?.message || e) },
+      { error: "获取音色失败", detail: String(e?.message || e) },
       { status: 502 }
     );
   }

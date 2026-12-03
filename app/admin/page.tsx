@@ -1,6 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+type ProviderField = {
+  key: string;
+  label: string;
+  placeholder?: string;
+  required?: boolean;
+  secret?: boolean;
+  type?: string;
+};
+
+type ProviderMeta = {
+  id: string;
+  name: string;
+  docsUrl: string;
+  description: string;
+  fields: ProviderField[];
+  capabilities: { voices: boolean; emotion: boolean; formats: string[]; models?: string[] };
+};
 
 type Stats = {
   totalRequests: number;
@@ -8,8 +26,7 @@ type Stats = {
   failedRequests: number;
   guestMaxChars: number;
   userMaxChars: number;
-  model: string;
-  recent: {
+  recent: Array<{
     ts: number;
     role: string;
     name?: string;
@@ -18,15 +35,7 @@ type Stats = {
     ok: boolean;
     ip: string;
     ms: number;
-  }[];
-};
-
-type Voice = {
-  id: string;
-  title: string;
-  languages: string[];
-  visibility: string;
-  samples: number;
+  }>;
 };
 
 type RuntimeConfig = {
@@ -42,24 +51,36 @@ export default function AdminPage() {
   const [loginError, setLoginError] = useState("");
 
   const [stats, setStats] = useState<Stats | null>(null);
-  const [voices, setVoices] = useState<Voice[]>([]);
+  const [config, setConfig] = useState<RuntimeConfig | null>(null);
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [configMsg, setConfigMsg] = useState("");
+
+  const [providers, setProviders] = useState<ProviderMeta[]>([]);
+  const [activeProvider, setActiveProvider] = useState("");
+  const [configs, setConfigs] = useState<Record<string, Record<string, string>>>({});
+  const [editing, setEditing] = useState<Record<string, Record<string, string>>>({});
+  const [provMsg, setProvMsg] = useState("");
+  const [savingProv, setSavingProv] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [previewing, setPreviewing] = useState(false);
+
+  const [voices, setVoices] = useState<any[]>([]);
   const [voicesError, setVoicesError] = useState("");
   const [loadingVoices, setLoadingVoices] = useState(false);
-
-  const [config, setConfig] = useState<RuntimeConfig | null>(null);
-  const [configMsg, setConfigMsg] = useState("");
-  const [savingConfig, setSavingConfig] = useState(false);
-
-  async function checkAuth() {
-    const r = await fetch("/api/me");
-    const me = await r.json();
-    setAuthed(me.role === "admin");
-    if (me.role === "admin") loadData();
-  }
 
   useEffect(() => {
     checkAuth();
   }, []);
+
+  async function checkAuth() {
+    const r = await fetch("/api/admin/stats");
+    if (r.ok) {
+      setAuthed(true);
+      loadData();
+    } else {
+      setAuthed(false);
+    }
+  }
 
   async function login() {
     setLoginError("");
@@ -82,7 +103,6 @@ export default function AdminPage() {
     await fetch("/api/admin/logout", { method: "POST" });
     setAuthed(false);
     setStats(null);
-    setVoices([]);
   }
 
   async function loadData() {
@@ -93,6 +113,25 @@ export default function AdminPage() {
     try {
       const r = await fetch("/api/admin/config");
       if (r.ok) setConfig(await r.json());
+    } catch {}
+    await loadProviders();
+  }
+
+  async function loadProviders() {
+    try {
+      const r = await fetch("/api/admin/providers");
+      if (!r.ok) return;
+      const d = await r.json();
+      setProviders(d.providers || []);
+      setActiveProvider(d.active || "");
+      setConfigs(d.configs || {});
+      // 初始化编辑态（secret 字段留空表示不修改）
+      const init: Record<string, Record<string, string>> = {};
+      for (const p of d.providers || []) {
+        init[p.id] = {};
+        for (const f of p.fields) init[p.id][f.key] = "";
+      }
+      setEditing(init);
     } catch {}
   }
 
@@ -134,13 +173,86 @@ export default function AdminPage() {
     }
   }
 
-  async function loadVoices() {
+  async function switchActive(id: string) {
+    setProvMsg("");
+    const r = await fetch("/api/admin/providers", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ active: id }),
+    });
+    const d = await r.json();
+    if (!r.ok) {
+      setProvMsg("错误：" + (d.error || "切换失败"));
+      return;
+    }
+    setActiveProvider(d.active);
+    setProvMsg(`已切换到「${providers.find((p) => p.id === d.active)?.name || d.active}」`);
+  }
+
+  async function saveProvider(id: string) {
+    setSavingProv(true);
+    setProvMsg("");
+    try {
+      const patch: Record<string, string> = {};
+      const e = editing[id] || {};
+      const meta = providers.find((p) => p.id === id);
+      for (const f of meta?.fields || []) {
+        const v = e[f.key];
+        if (v !== undefined && v !== "") patch[f.key] = v;
+      }
+      if (Object.keys(patch).length === 0) {
+        setProvMsg("没有要保存的改动（密钥留空表示不修改）");
+        setSavingProv(false);
+        return;
+      }
+      const r = await fetch("/api/admin/providers", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config: { providerId: id, patch } }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || "保存失败");
+      setConfigs(d.configs || {});
+      setEditing((prev) => ({ ...prev, [id]: {} }));
+      setProvMsg(`「${meta?.name}」配置已保存 ✓`);
+    } catch (e: any) {
+      setProvMsg("错误：" + (e?.message || String(e)));
+    } finally {
+      setSavingProv(false);
+    }
+  }
+
+  async function preview(id: string) {
+    setPreviewing(true);
+    setProvMsg("");
+    setPreviewUrl("");
+    try {
+      const r = await fetch("/api/admin/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: id, text: "你好，这是一段语音试听。" }),
+      });
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        throw new Error(d.error || d.detail || `试听失败 (${r.status})`);
+      }
+      const blob = await r.blob();
+      setPreviewUrl(URL.createObjectURL(blob));
+    } catch (e: any) {
+      setProvMsg("试听错误：" + (e?.message || String(e)));
+    } finally {
+      setPreviewing(false);
+    }
+  }
+
+  async function loadVoices(id: string) {
     setLoadingVoices(true);
     setVoicesError("");
+    setVoices([]);
     try {
-      const r = await fetch("/api/admin/voices");
+      const r = await fetch(`/api/admin/voices?provider=${id}`);
       const d = await r.json();
-      if (!r.ok) throw new Error(d.error || "加载失败");
+      if (!r.ok) throw new Error(d.error || d.detail || "加载失败");
       setVoices(d.items || []);
     } catch (e: any) {
       setVoicesError(e?.message || String(e));
@@ -193,7 +305,7 @@ export default function AdminPage() {
   }
 
   return (
-    <main className="container">
+    <main className="container" style={{ maxWidth: 960 }}>
       <div className="header">
         <div className="brand">
           <span className="dot" />
@@ -208,6 +320,136 @@ export default function AdminPage() {
           </button>
         </div>
       </div>
+
+      {/* 供应商管理 */}
+      <div className="card">
+        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 14 }}>
+          <b>供应商管理</b>
+          <span className="badge" style={{ color: "var(--accent-2)" }}>
+            当前：{providers.find((p) => p.id === activeProvider)?.name || activeProvider || "…"}
+          </span>
+        </div>
+        {provMsg && (
+          <div
+            className="notice"
+            style={{ marginBottom: 12, color: provMsg.startsWith("错误") || provMsg.includes("错误") ? "var(--danger)" : "var(--accent-2)" }}
+          >
+            {provMsg}
+          </div>
+        )}
+
+        {providers.map((p) => {
+          const isActive = p.id === activeProvider;
+          const cfg = configs[p.id] || {};
+          return (
+            <div
+              key={p.id}
+              style={{
+                border: `1px solid ${isActive ? "var(--accent)" : "var(--border)"}`,
+                borderRadius: 10,
+                padding: 14,
+                marginBottom: 12,
+                background: "var(--panel-2)",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div>
+                  <b>{p.name}</b>{" "}
+                  {isActive && <span className="badge admin">使用中</span>}
+                  <div className="notice" style={{ marginTop: 2 }}>
+                    {p.description}
+                    {p.docsUrl && (
+                      <>
+                        {" · "}
+                        <a href={p.docsUrl} target="_blank" rel="noreferrer">
+                          文档
+                        </a>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {!isActive && (
+                    <button className="btn ghost small" onClick={() => switchActive(p.id)}>
+                      设为当前
+                    </button>
+                  )}
+                  <button className="btn ghost small" onClick={() => preview(p.id)} disabled={previewing}>
+                    试听
+                  </button>
+                  {p.capabilities.voices && (
+                    <button className="btn ghost small" onClick={() => loadVoices(p.id)} disabled={loadingVoices}>
+                      拉音色
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="row" style={{ marginTop: 12 }}>
+                {p.fields.map((f) => (
+                  <div className="field" key={f.key}>
+                    <label>
+                      {f.label}
+                      {f.required && <span style={{ color: "var(--danger)" }}> *</span>}
+                      {cfg[f.key] && (
+                        <span style={{ color: "var(--accent-2)", marginLeft: 6 }}>
+                          已配置{cfg[f.key].startsWith("••") ? `（${cfg[f.key]}）` : ""}
+                        </span>
+                      )}
+                    </label>
+                    <input
+                      type={f.secret ? "password" : "text"}
+                      placeholder={f.secret && cfg[f.key] ? "留空则不修改" : f.placeholder || ""}
+                      value={editing[p.id]?.[f.key] || ""}
+                      onChange={(e) =>
+                        setEditing((prev) => ({
+                          ...prev,
+                          [p.id]: { ...(prev[p.id] || {}), [f.key]: e.target.value },
+                        }))
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+              <div style={{ marginTop: 10 }}>
+                <button className="btn small" onClick={() => saveProvider(p.id)} disabled={savingProv}>
+                  保存此供应商配置
+                </button>
+              </div>
+            </div>
+          );
+        })}
+
+        {previewUrl && (
+          <audio src={previewUrl} controls style={{ marginTop: 8 }} autoPlay />
+        )}
+        <p className="notice" style={{ marginTop: 8 }}>
+          密钥类字段留空表示不修改；保存后立即生效（内存级，重启恢复环境变量默认值）。
+        </p>
+      </div>
+
+      {/* 音色列表 */}
+      {(voices.length > 0 || voicesError) && (
+        <div className="card">
+          <b>音色列表</b>
+          {voicesError && <div className="error">{voicesError}</div>}
+          <div style={{ marginTop: 10 }}>
+            {voices.map((v) => (
+              <div className="voice-item" key={v.id}>
+                <div>
+                  <div style={{ fontWeight: 600 }}>{v.title}</div>
+                  <div className="meta">
+                    {v.id} · {(v.languages || []).join(", ") || "未知语言"} · {v.visibility}
+                  </div>
+                </div>
+                <button className="btn ghost small" onClick={() => navigator.clipboard?.writeText(v.id)}>
+                  复制 ID
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 概览 */}
       <div className="card">
@@ -238,12 +480,6 @@ export default function AdminPage() {
             <div className="num">{stats?.userMaxChars ?? 5000}</div>
             <div className="lbl">登录字数上限</div>
           </div>
-          <div className="stat">
-            <div className="num" style={{ fontSize: 18 }}>
-              {stats?.model ?? "-"}
-            </div>
-            <div className="lbl">当前模型</div>
-          </div>
         </div>
         <p className="notice" style={{ marginTop: 12 }}>
           注：统计为进程内存级，重启清零；生产环境建议接入 Redis / 数据库持久化。
@@ -272,9 +508,7 @@ export default function AdminPage() {
                 value={config.chunkMax}
                 min={100}
                 max={2000}
-                onChange={(e) =>
-                  setConfig({ ...config, chunkMax: parseInt(e.target.value || "0", 10) })
-                }
+                onChange={(e) => setConfig({ ...config, chunkMax: parseInt(e.target.value || "0", 10) })}
               />
             </div>
             <div className="field">
@@ -284,9 +518,7 @@ export default function AdminPage() {
                 value={config.concurrency}
                 min={1}
                 max={8}
-                onChange={(e) =>
-                  setConfig({ ...config, concurrency: parseInt(e.target.value || "0", 10) })
-                }
+                onChange={(e) => setConfig({ ...config, concurrency: parseInt(e.target.value || "0", 10) })}
               />
             </div>
             <div className="field">
@@ -296,9 +528,7 @@ export default function AdminPage() {
                 value={config.guestMaxChars}
                 min={100}
                 max={100000}
-                onChange={(e) =>
-                  setConfig({ ...config, guestMaxChars: parseInt(e.target.value || "0", 10) })
-                }
+                onChange={(e) => setConfig({ ...config, guestMaxChars: parseInt(e.target.value || "0", 10) })}
               />
             </div>
             <div className="field">
@@ -308,9 +538,7 @@ export default function AdminPage() {
                 value={config.userMaxChars}
                 min={100}
                 max={1000000}
-                onChange={(e) =>
-                  setConfig({ ...config, userMaxChars: parseInt(e.target.value || "0", 10) })
-                }
+                onChange={(e) => setConfig({ ...config, userMaxChars: parseInt(e.target.value || "0", 10) })}
               />
             </div>
           </div>
@@ -323,42 +551,6 @@ export default function AdminPage() {
             {configMsg}
           </div>
         )}
-        <p className="notice" style={{ marginTop: 12 }}>
-          范围：单段 100~2000、并发 1~8、字数上限 100 起。内存级配置，重启恢复为环境变量默认值。
-        </p>
-      </div>
-
-      {/* 音色管理 */}
-      <div className="card">
-        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 14 }}>
-          <b>音色列表（Fish 账号下）</b>
-          <button className="btn ghost small" onClick={loadVoices} disabled={loadingVoices}>
-            {loadingVoices ? "加载中…" : "拉取音色"}
-          </button>
-        </div>
-        {voicesError && <div className="error">{voicesError}</div>}
-        {voices.length === 0 && !voicesError && (
-          <p className="notice">点击「拉取音色」从 Fish Audio 获取你的音色 model 列表。</p>
-        )}
-        {voices.map((v) => (
-          <div className="voice-item" key={v.id}>
-            <div>
-              <div style={{ fontWeight: 600 }}>{v.title}</div>
-              <div className="meta">
-                {v.id} · {(v.languages || []).join(", ") || "未知语言"} · {v.visibility}
-              </div>
-            </div>
-            <button
-              className="btn ghost small"
-              onClick={() => navigator.clipboard?.writeText(v.id)}
-            >
-              复制 ID
-            </button>
-          </div>
-        ))}
-        <p className="notice" style={{ marginTop: 12 }}>
-          将某个音色的 ID 填入服务端环境变量 <code>FISH_DEFAULT_REFERENCE_ID</code>，即成为前台默认音色。
-        </p>
       </div>
 
       {/* 最近请求 */}
@@ -383,11 +575,9 @@ export default function AdminPage() {
                   <td>{new Date(r.ts).toLocaleTimeString()}</td>
                   <td>{r.role === "guest" ? "未登录" : r.name || r.role}</td>
                   <td>{r.chars}</td>
-                  <td title={r.voice}>{r.voice ? r.voice.slice(0, 8) + "…" : "-"}</td>
+                  <td title={r.voice}>{r.voice ? r.voice.slice(0, 12) + "…" : "-"}</td>
                   <td>{r.ms}ms</td>
-                  <td style={{ color: r.ok ? "var(--accent-2)" : "var(--danger)" }}>
-                    {r.ok ? "成功" : "失败"}
-                  </td>
+                  <td style={{ color: r.ok ? "var(--accent-2)" : "var(--danger)" }}>{r.ok ? "成功" : "失败"}</td>
                   <td>{r.ip}</td>
                 </tr>
               ))}
