@@ -123,6 +123,9 @@ export default function HomePage() {
               ? "管理员"
               : me?.name || "已登录"}
           </span>
+          <a href="/batch" className="btn ghost small">
+            批量
+          </a>
           <a href="/admin" className="btn ghost small">
             控制台
           </a>

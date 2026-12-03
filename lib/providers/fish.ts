@@ -17,6 +17,7 @@ export const fish: TtsProvider = {
       emotion: true,
       formats: ["mp3", "wav", "opus", "pcm"],
       models: ["s3-pro", "s2-pro", "s1"],
+      clone: true,
     },
   },
   async synthesize(cfg, p) {
@@ -64,5 +65,25 @@ export const fish: TtsProvider = {
       visibility: m.visibility || "",
       raw: m,
     }));
+  },
+  async cloneVoice(cfg, p) {
+    const base = (cfg.baseUrl || "https://api.fish.audio").replace(/\/$/, "");
+    const form = new FormData();
+    form.append("type", "tts");
+    form.append("title", p.title);
+    if (p.description) form.append("description", p.description);
+    if (p.texts && p.texts.length) form.append("texts", JSON.stringify(p.texts));
+    form.append("voices", new Blob([p.audio], { type: p.mimeType || "audio/wav" }), p.filename || "ref.wav");
+    const res = await fetch(`${base}/model`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.apiKey}` },
+      body: form,
+    });
+    if (!res.ok) {
+      const t = await res.text();
+      throw new Error(`Fish Audio 克隆 (${res.status}): ${t.slice(0, 300)}`);
+    }
+    const data = await res.json();
+    return { id: data._id || data.id, title: data.title || p.title, raw: data };
   },
 };

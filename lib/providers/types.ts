@@ -48,7 +48,24 @@ export type ProviderMeta = {
     emotion: boolean; // 是否支持情绪标签
     formats: TtsFormat[];
     models?: string[]; // 可选模型列表
+    clone?: boolean; // 是否支持上传音频克隆音色
   };
+};
+
+/** 克隆请求：上传一段参考音频，返回新的音色 id */
+export type CloneParams = {
+  title: string;
+  audio: ArrayBuffer;
+  filename: string;
+  mimeType: string;
+  description?: string;
+  texts?: string[]; // 可选：参考音频对应的文本（部分供应商需要）
+};
+
+export type CloneResult = {
+  id: string;
+  title: string;
+  raw?: any;
 };
 
 export type ProviderConfig = Record<string, string>;
@@ -59,6 +76,8 @@ export interface TtsProvider {
   synthesize(cfg: ProviderConfig, params: SynthParams): Promise<SynthResult>;
   /** 列出音色（可选） */
   listVoices?(cfg: ProviderConfig): Promise<Voice[]>;
+  /** 上传音频克隆音色（可选） */
+  cloneVoice?(cfg: ProviderConfig, params: CloneParams): Promise<CloneResult>;
 }
 
 export const CONTENT_TYPES: Record<string, string> = {

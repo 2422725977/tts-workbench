@@ -18,6 +18,7 @@ export const elevenlabs: TtsProvider = {
       emotion: false,
       formats: ["mp3", "pcm"],
       models: ["eleven_multilingual_v2", "eleven_turbo_v2_5", "eleven_flash_v2_5"],
+      clone: true,
     },
   },
   async synthesize(cfg, p) {
@@ -54,5 +55,23 @@ export const elevenlabs: TtsProvider = {
       visibility: v.category || "",
       raw: v,
     }));
+  },
+  async cloneVoice(cfg, p) {
+    const base = (cfg.baseUrl || "https://api.elevenlabs.io").replace(/\/$/, "");
+    const form = new FormData();
+    form.append("name", p.title);
+    if (p.description) form.append("description", p.description);
+    form.append("files", new Blob([p.audio], { type: p.mimeType || "audio/wav" }), p.filename || "ref.wav");
+    const res = await fetch(`${base}/v1/voices/add`, {
+      method: "POST",
+      headers: { "xi-api-key": cfg.apiKey },
+      body: form,
+    });
+    if (!res.ok) {
+      const t = await res.text();
+      throw new Error(`ElevenLabs 克隆 (${res.status}): ${t.slice(0, 300)}`);
+    }
+    const data = await res.json();
+    return { id: data.voice_id, title: p.title, raw: data };
   },
 };

@@ -22,6 +22,8 @@
 - 🔀 **多供应商切换**：控制台一键切换当前供应商，各自独立配置密钥与默认音色
 - ➕ **自定义 HTTP 供应商**：填 URL / 方法 / Header / Body 模板（`{{text}} {{voice}} {{speed}} {{format}} {{model}}` 占位），接入任意未内置的 TTS 接口
 - 🎧 **控制台试听**：对任意已配置供应商直接合成一句试听，验证密钥/接口是否可用
+- 🎤 **语音克隆**：上传参考音频（10~30 秒）生成专属音色（Fish Audio / ElevenLabs 支持），控制台一键上传
+- 📦 **批量合成**：每行一条文本（最多 50 条），后台逐条合成、实时进度，完成后打包 ZIP 下载（含 manifest）
 - 🔒 **访问控制**：未登录用户单次最多 **1000 字**（`GUEST_MAX_CHARS` 可调），登录/管理员额度更高
 - 🛡 **密钥安全**：所有 API Key 只存在服务端，前端永远拿不到
 - 🚦 **限流**：每个 IP / 用户每分钟最多 10 次合成
@@ -67,10 +69,13 @@ npm run dev
 ```
 tts-workbench/
 ├── app/
-│   ├── page.tsx                 # 用户前台
-│   ├── admin/page.tsx           # 内部控制台（供应商管理/统计/日志）
+│   ├── page.tsx                 # 用户前台（单条合成）
+│   ├── batch/page.tsx           # 批量合成
+│   ├── admin/page.tsx           # 内部控制台（供应商管理/克隆/统计/日志）
 │   └── api/
 │       ├── tts/route.ts         # 合成代理（字数校验 + 限流 + 调当前供应商 + 分段合并）
+│       ├── batch/route.ts       # 批量任务创建/轮询
+│       ├── batch/download/route.ts  # 批量打包 ZIP 下载
 │       ├── me/route.ts          # 当前会话、额度、供应商能力
 │       └── admin/
 │           ├── login|logout/route.ts
@@ -78,10 +83,14 @@ tts-workbench/
 │           ├── config/route.ts      # 运行时配置
 │           ├── providers/route.ts   # 供应商列表/切换/配置/重置
 │           ├── voices/route.ts      # 当前供应商音色
+│           ├── clone/route.ts       # 语音克隆（上传参考音频）
 │           └── preview/route.ts     # 试听
 ├── lib/
 │   ├── providers/               # 各供应商实现 + types + index 注册表
 │   ├── providerStore.ts         # 供应商配置存储（内存级）
+│   ├── synth.ts                 # 共享合成逻辑（分段/并发/合并）
+│   ├── batchStore.ts            # 批量任务存储（内存级）
+│   ├── zip.ts                   # 极简 ZIP 打包（无依赖）
 │   ├── audioMerge.ts            # ffmpeg 无损合并 / 字节拼接
 │   ├── session.ts / auth.ts / guard.ts / usage.ts / split.ts / config.ts
 ├── .env.example

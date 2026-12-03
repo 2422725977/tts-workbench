@@ -17,7 +17,7 @@ type ProviderMeta = {
   docsUrl: string;
   description: string;
   fields: ProviderField[];
-  capabilities: { voices: boolean; emotion: boolean; formats: string[]; models?: string[] };
+  capabilities: { voices: boolean; emotion: boolean; formats: string[]; models?: string[]; clone?: boolean };
 };
 
 type Stats = {
@@ -67,6 +67,15 @@ export default function AdminPage() {
   const [voices, setVoices] = useState<any[]>([]);
   const [voicesError, setVoicesError] = useState("");
   const [loadingVoices, setLoadingVoices] = useState(false);
+
+  // 克隆
+  const [cloneProvider, setCloneProvider] = useState("");
+  const [cloneTitle, setCloneTitle] = useState("");
+  const [cloneDesc, setCloneDesc] = useState("");
+  const [cloneFile, setCloneFile] = useState<File | null>(null);
+  const [cloning, setCloning] = useState(false);
+  const [cloneMsg, setCloneMsg] = useState("");
+  const [cloneResult, setCloneResult] = useState<{ id: string; title: string } | null>(null);
 
   useEffect(() => {
     checkAuth();
@@ -261,6 +270,34 @@ export default function AdminPage() {
     }
   }
 
+  async function doClone() {
+    const pid = cloneProvider || activeProvider;
+    if (!cloneFile) {
+      setCloneMsg("请选择参考音频文件");
+      return;
+    }
+    setCloning(true);
+    setCloneMsg("");
+    setCloneResult(null);
+    try {
+      const fd = new FormData();
+      fd.append("provider", pid);
+      fd.append("title", cloneTitle || `克隆音色-${Date.now()}`);
+      if (cloneDesc) fd.append("description", cloneDesc);
+      fd.append("audio", cloneFile);
+      const r = await fetch("/api/admin/clone", { method: "POST", body: fd });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || d.detail || "克隆失败");
+      setCloneResult({ id: d.id, title: d.title });
+      setCloneMsg("克隆成功 ✓ 新音色 ID 已生成，可复制填入默认音色");
+      setCloneFile(null);
+    } catch (e: any) {
+      setCloneMsg("错误：" + (e?.message || String(e)));
+    } finally {
+      setCloning(false);
+    }
+  }
+
   if (authed === null) {
     return (
       <main className="container">
@@ -304,6 +341,8 @@ export default function AdminPage() {
     );
   }
 
+  const cloneProviders = providers.filter((p) => p.capabilities.clone);
+
   return (
     <main className="container" style={{ maxWidth: 960 }}>
       <div className="header">
@@ -314,6 +353,9 @@ export default function AdminPage() {
         <div style={{ display: "flex", gap: 8 }}>
           <a href="/" className="btn ghost small">
             前台
+          </a>
+          <a href="/batch" className="btn ghost small">
+            批量
           </a>
           <button className="btn ghost small" onClick={logout}>
             退出
@@ -427,6 +469,69 @@ export default function AdminPage() {
           密钥类字段留空表示不修改；保存后立即生效（内存级，重启恢复环境变量默认值）。
         </p>
       </div>
+
+      {/* 语音克隆 */}
+      {cloneProviders.length > 0 && (
+        <div className="card">
+          <b>语音克隆（上传参考音频）</b>
+          <p className="notice" style={{ marginTop: 4 }}>
+            上传一段清晰的参考音频（建议 10~30 秒，单人、无背景音），生成专属音色。支持：
+            {cloneProviders.map((p) => p.name).join("、")}
+          </p>
+          <div className="row" style={{ marginTop: 12 }}>
+            <div className="field">
+              <label>供应商</label>
+              <select value={cloneProvider || activeProvider} onChange={(e) => setCloneProvider(e.target.value)}>
+                {cloneProviders.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label>音色名称</label>
+              <input value={cloneTitle} onChange={(e) => setCloneTitle(e.target.value)} placeholder="我的音色" />
+            </div>
+            <div className="field">
+              <label>描述（可选）</label>
+              <input value={cloneDesc} onChange={(e) => setCloneDesc(e.target.value)} placeholder="备注" />
+            </div>
+          </div>
+          <div style={{ marginTop: 12 }}>
+            <label>参考音频文件（wav/mp3，≤20MB）</label>
+            <input
+              type="file"
+              accept="audio/*"
+              onChange={(e) => setCloneFile(e.target.files?.[0] || null)}
+            />
+          </div>
+          <div style={{ marginTop: 12, display: "flex", gap: 12, alignItems: "center" }}>
+            <button className="btn small" onClick={doClone} disabled={cloning}>
+              {cloning ? "克隆中…" : "开始克隆"}
+            </button>
+            {cloneResult && (
+              <span className="notice" style={{ color: "var(--accent-2)" }}>
+                新音色 ID：<code>{cloneResult.id}</code>{" "}
+                <button
+                  className="btn ghost small"
+                  onClick={() => navigator.clipboard?.writeText(cloneResult.id)}
+                >
+                  复制
+                </button>
+              </span>
+            )}
+          </div>
+          {cloneMsg && (
+            <div
+              className="notice"
+              style={{ marginTop: 10, color: cloneMsg.startsWith("错误") ? "var(--danger)" : "var(--accent-2)" }}
+            >
+              {cloneMsg}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 音色列表 */}
       {(voices.length > 0 || voicesError) && (

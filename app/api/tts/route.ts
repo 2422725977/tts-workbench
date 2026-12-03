@@ -2,33 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSession, maxCharsFor } from "@/lib/auth";
 import { rateLimit, clientKey } from "@/lib/guard";
 import { recordUsage } from "@/lib/usage";
-import { splitText } from "@/lib/split";
-import { getConfig } from "@/lib/config";
 import { getActiveConfig } from "@/lib/providerStore";
 import { getProvider } from "@/lib/providers";
 import { CONTENT_TYPES } from "@/lib/providers/types";
-import { mergeAudio } from "@/lib/audioMerge";
+import { synthesizeText, missingFields } from "@/lib/synth";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
-
-/** 并发上限执行，保持结果顺序 */
-async function mapLimit<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T, idx: number) => Promise<R>
-): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  let cursor = 0;
-  async function worker() {
-    while (cursor < items.length) {
-      const idx = cursor++;
-      results[idx] = await fn(items[idx], idx);
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
-}
 
 export async function POST(req: NextRequest) {
   const start = Date.now();
@@ -80,43 +60,33 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // 解析当前供应商
   const { id: providerId, config: providerCfg } = getActiveConfig();
   const provider = getProvider(providerId);
   if (!provider) {
     return NextResponse.json({ error: `未配置有效的供应商: ${providerId}` }, { status: 500 });
   }
 
-  // 音色：前端指定 > 供应商默认
   const voice: string = (body.voice || providerCfg.defaultVoice || "").toString();
 
-  // 校验必填字段
-  for (const f of provider.meta.fields) {
-    if (f.required && !providerCfg[f.key]) {
-      return NextResponse.json(
-        { error: `供应商「${provider.meta.name}」缺少必填配置：${f.label}，请在控制台配置` },
-        { status: 500 }
-      );
-    }
+  const missing = missingFields(providerId, providerCfg);
+  if (missing.length) {
+    return NextResponse.json(
+      { error: `供应商「${provider.meta.name}」缺少必填配置：${missing.join("、")}，请在控制台配置` },
+      { status: 500 }
+    );
   }
 
-  const cfg = getConfig();
-  const chunks = splitText(text, cfg.chunkMax);
-
   try {
-    const buffers = await mapLimit(chunks, cfg.concurrency, async (chunk) => {
-      const r = await provider.synthesize(providerCfg, {
-        text: chunk,
-        voice,
-        model: model || undefined,
-        format: format as any,
-        speed,
-        emotion,
-      });
-      return r.audio;
+    const { audio, mergedBy, chunks } = await synthesizeText({
+      providerId,
+      providerCfg,
+      text,
+      voice,
+      model: model || undefined,
+      format: format as any,
+      speed,
+      emotion,
     });
-
-    const { audio, mergedBy } = await mergeAudio(buffers, format);
 
     recordUsage({
       ts: Date.now(),
@@ -137,7 +107,7 @@ export async function POST(req: NextRequest) {
         "Content-Type": contentType,
         "Content-Length": String(audio.byteLength),
         "Cache-Control": "no-store",
-        "X-Chunks": String(chunks.length),
+        "X-Chunks": String(chunks),
         "X-Merged-By": mergedBy,
         "X-Provider": providerId,
       },
