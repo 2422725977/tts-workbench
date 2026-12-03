@@ -31,6 +31,7 @@ export default function HomePage() {
   const [error, setError] = useState("");
   const [audioUrl, setAudioUrl] = useState("");
   const [fileName, setFileName] = useState("tts.mp3");
+  const [chunkInfo, setChunkInfo] = useState("");
   const audioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
@@ -57,6 +58,7 @@ export default function HomePage() {
     }
     setLoading(true);
     setAudioUrl("");
+    setChunkInfo("");
     try {
       const res = await fetch("/api/tts", {
         method: "POST",
@@ -73,10 +75,12 @@ export default function HomePage() {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error || `请求失败 (${res.status})`);
       }
+      const chunks = res.headers.get("X-Chunks");
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       setAudioUrl(url);
       setFileName(`tts-${Date.now()}.${format}`);
+      setChunkInfo(chunks && Number(chunks) > 1 ? `已自动分段合成（共 ${chunks} 段）` : "");
       setTimeout(() => audioRef.current?.play().catch(() => {}), 100);
     } catch (e: any) {
       setError(e?.message || String(e));
@@ -163,6 +167,11 @@ export default function HomePage() {
         </div>
 
         {error && <div className="error">{error}</div>}
+        {chunkInfo && (
+          <div className="notice" style={{ marginTop: 10, color: "var(--accent-2)" }}>
+            {chunkInfo}
+          </div>
+        )}
 
         {audioUrl && (
           <audio ref={audioRef} src={audioUrl} controls style={{ marginTop: 16 }} />
@@ -173,7 +182,7 @@ export default function HomePage() {
         <p className="notice">
           · 未登录用户单次最多 <b>{me?.maxChars === -1 ? "不限" : me?.maxChars ?? 1000}</b> 字；
           登录/授权后可提升额度。
-          <br />· 长文本请分段合成。音频由 Fish Audio 生成，请遵守其服务条款。
+          <br />· 长文本会自动按句分段合成并拼接（MP3/WAV 支持，Opus 仅返回首段）。
         </p>
       </div>
 
