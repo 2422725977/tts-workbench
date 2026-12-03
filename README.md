@@ -4,6 +4,7 @@
 
 **一个可自由切换 6 家 TTS 供应商的文字转语音 Web 工作台 —— 支持语音克隆、批量合成、长文自动分段。**
 
+[![CI](https://img.shields.io/github/actions/workflow/status/2422725977/tts-workbench/ci.yml?style=flat-square&label=CI)](https://github.com/2422725977/tts-workbench/actions)
 [![Next.js](https://img.shields.io/badge/Next.js-15.5-000?style=flat-square&logo=next.js)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.5-3178C6?style=flat-square&logo=typescript)](https://www.typescriptlang.org)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
@@ -17,6 +18,8 @@
 ---
 
 把 Fish Audio、OpenAI、ElevenLabs、Azure、MiniMax 或任意自定义 HTTP 接口，统一成一套 API 和界面。你在控制台点一下就能换供应商，不用改一行代码。内置语音克隆和批量合成，长文自动按句分段、并发合成、ffmpeg 无损拼接。
+
+![通用 TTS 工作台首页：文字输入框、语速/模型/情绪/输出格式选择与「生成语音」按钮](docs/screenshot.png)
 
 > [!NOTE]
 > 当前版本 **v1.0**（2026-12）· MIT 许可 · 支持 macOS / Linux / Windows（Docker）· Node ≥ 20。
@@ -196,7 +199,10 @@ MP3/WAV 有 ffmpeg 时无损合并；Opus/PCM 多段拼接兼容性差，只返�
 
 ## 贡献
 
-欢迎提 Issue 和 PR。新增供应商是最常见的贡献：加 `lib/providers/<id>.ts` + 注册一行即可，参考现有实现。
+欢迎提 [Issue](https://github.com/2422725977/tts-workbench/issues) 和 PR。
+
+- 新增供应商是最常见的贡献：加 `lib/providers/<id>.ts` + 在注册表加一行即可。
+- 完整的开发流程、代码风格与 PR 规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 如果这个项目帮你省了接入多家 TTS 的时间，点个 ⭐ Star 是最实在的支持。
 
