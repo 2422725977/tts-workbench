@@ -1,5 +1,5 @@
 {
-  "name": "fish-tts-workbench",
+  "name": "tts-workbench",
   "version": "1.0.0",
   "private": true,
   "description": "Fish Audio 文字转语音 Web 工作台（用户前台 + 内部控制台）",

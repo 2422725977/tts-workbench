@@ -50,7 +50,7 @@ npm run dev
 ## 目录结构
 
 ```
-fish-tts-workbench/
+tts-workbench/
 ├── app/
 │   ├── page.tsx              # 用户前台
 │   ├── admin/page.tsx        # 内部控制台

@@ -114,22 +114,50 @@ async function mapLimit<T, R>(
   return results;
 }
 
-/** 拼接多段 WAV（解析 44 字节头，合并 PCM data） */
+/**
+ * 解析 WAV 头，返回 { headerEnd, pcmStart, pcmLen }。
+ * WAV 头可能含 LIST/INFO 等额外 chunk，data 不一定在偏移 44，需遍历 chunk。
+ */
+function parseWav(v: Uint8Array): { headerEnd: number; pcmStart: number; pcmLen: number } {
+  const dv = new DataView(v.buffer, v.byteOffset, v.byteLength);
+  // 校验 "RIFF"...."WAVE"
+  const riff = String.fromCharCode(v[0], v[1], v[2], v[3]);
+  const wave = String.fromCharCode(v[8], v[9], v[10], v[11]);
+  if (riff !== "RIFF" || wave !== "WAVE") {
+    throw new Error("不是合法的 WAV 文件");
+  }
+  let off = 12;
+  while (off + 8 <= v.length) {
+    const id = String.fromCharCode(v[off], v[off + 1], v[off + 2], v[off + 3]);
+    const size = dv.getUint32(off + 4, true);
+    const bodyStart = off + 8;
+    if (id === "data") {
+      return { headerEnd: bodyStart, pcmStart: bodyStart, pcmLen: size };
+    }
+    // chunk 按偶数字节对齐
+    off = bodyStart + size + (size % 2);
+  }
+  throw new Error("WAV 中未找到 data chunk");
+}
+
+/** 拼接多段 WAV（动态解析 data chunk，合并 PCM） */
 function concatWav(buffers: ArrayBuffer[]): Uint8Array {
   if (buffers.length === 1) return new Uint8Array(buffers[0]);
   const views = buffers.map((b) => new Uint8Array(b));
-  // 取第一段的头（假设所有段参数一致：采样率/位深/声道）
-  const header = views[0].slice(0, 44);
-  const pcmParts = views.map((v) => v.slice(44));
+  const parsed = views.map(parseWav);
+
+  // 取第一段 data 之前的全部头（含 fmt/LIST 等），作为输出头
+  const header = views[0].slice(0, parsed[0].pcmStart);
+  const pcmParts = views.map((v, i) => v.slice(parsed[i].pcmStart, parsed[i].pcmStart + parsed[i].pcmLen));
   const totalPcm = pcmParts.reduce((n, p) => n + p.length, 0);
 
-  const out = new Uint8Array(44 + totalPcm);
+  const out = new Uint8Array(header.length + totalPcm);
   out.set(header, 0);
-  // 修正 RIFF 大小 (offset 4) 和 data 大小 (offset 40)
+  // 修正 RIFF 大小 (offset 4) 和 data 大小（data chunk 的 size 字段在 pcmStart-4）
   const dv = new DataView(out.buffer);
-  dv.setUint32(4, 36 + totalPcm, true);
-  dv.setUint32(40, totalPcm, true);
-  let off = 44;
+  dv.setUint32(4, out.length - 8, true);
+  dv.setUint32(parsed[0].pcmStart - 4, totalPcm, true);
+  let off = header.length;
   for (const p of pcmParts) {
     out.set(p, off);
     off += p.length;
