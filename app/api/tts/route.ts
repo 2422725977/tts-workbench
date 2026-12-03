@@ -3,14 +3,10 @@ import { getSession, maxCharsFor } from "@/lib/auth";
 import { rateLimit, clientKey } from "@/lib/guard";
 import { recordUsage } from "@/lib/usage";
 import { splitText } from "@/lib/split";
+import { getConfig } from "@/lib/config";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
-
-// 单段送给 Fish 的最大字数（留余量，避免单请求超时）
-const CHUNK_MAX = 500;
-// 并发合成段数
-const CONCURRENCY = 3;
 
 async function synthChunk(
   apiKey: string,
@@ -168,11 +164,12 @@ export async function POST(req: NextRequest) {
   }
 
   const model = process.env.FISH_MODEL || "s3-pro";
-  const chunks = splitText(text, CHUNK_MAX);
+  const cfg = getConfig();
+  const chunks = splitText(text, cfg.chunkMax);
 
   try {
     // 并发分段合成
-    const buffers = await mapLimit(chunks, CONCURRENCY, (chunk) =>
+    const buffers = await mapLimit(chunks, cfg.concurrency, (chunk) =>
       synthChunk(apiKey, model, referenceId, chunk, speed, emotion, format)
     );
 

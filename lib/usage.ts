@@ -1,4 +1,6 @@
 // 简单的内存用量统计（进程级，重启清零；生产可换 Redis / DB）
+import { getConfig } from "./config";
+
 export type UsageRecord = {
   ts: number;
   role: string;
@@ -28,11 +30,14 @@ export function recordUsage(r: UsageRecord) {
 }
 
 export function getStats() {
+  const cfg = getConfig();
   return {
     ...counters,
     recent: records.slice(0, 100),
-    guestMaxChars: parseInt(process.env.GUEST_MAX_CHARS || "1000", 10),
-    userMaxChars: parseInt(process.env.USER_MAX_CHARS || "5000", 10),
+    guestMaxChars: cfg.guestMaxChars,
+    userMaxChars: cfg.userMaxChars,
+    chunkMax: cfg.chunkMax,
+    concurrency: cfg.concurrency,
     model: process.env.FISH_MODEL || "s3-pro",
   };
 }

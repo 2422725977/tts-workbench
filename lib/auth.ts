@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { decodeSession, Session, SESSION_COOKIE } from "./session";
+import { getConfig } from "./config";
 
 export function getSession(req: NextRequest): Session | null {
   const token = req.cookies.get(SESSION_COOKIE)?.value;
@@ -7,11 +8,11 @@ export function getSession(req: NextRequest): Session | null {
 }
 
 export function guestMaxChars(): number {
-  return parseInt(process.env.GUEST_MAX_CHARS || "1000", 10);
+  return getConfig().guestMaxChars;
 }
 
 export function userMaxChars(): number {
-  return parseInt(process.env.USER_MAX_CHARS || "5000", 10);
+  return getConfig().userMaxChars;
 }
 
 /** 根据会话计算当前用户允许的最大字数 */

@@ -29,6 +29,13 @@ type Voice = {
   samples: number;
 };
 
+type RuntimeConfig = {
+  chunkMax: number;
+  concurrency: number;
+  guestMaxChars: number;
+  userMaxChars: number;
+};
+
 export default function AdminPage() {
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [password, setPassword] = useState("");
@@ -38,6 +45,10 @@ export default function AdminPage() {
   const [voices, setVoices] = useState<Voice[]>([]);
   const [voicesError, setVoicesError] = useState("");
   const [loadingVoices, setLoadingVoices] = useState(false);
+
+  const [config, setConfig] = useState<RuntimeConfig | null>(null);
+  const [configMsg, setConfigMsg] = useState("");
+  const [savingConfig, setSavingConfig] = useState(false);
 
   async function checkAuth() {
     const r = await fetch("/api/me");
@@ -79,6 +90,48 @@ export default function AdminPage() {
       const r = await fetch("/api/admin/stats");
       if (r.ok) setStats(await r.json());
     } catch {}
+    try {
+      const r = await fetch("/api/admin/config");
+      if (r.ok) setConfig(await r.json());
+    } catch {}
+  }
+
+  async function saveConfig() {
+    if (!config) return;
+    setSavingConfig(true);
+    setConfigMsg("");
+    try {
+      const r = await fetch("/api/admin/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(config),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || "保存失败");
+      setConfig(d.config);
+      setConfigMsg("已保存 ✓（内存级，重启恢复默认）");
+      loadData();
+    } catch (e: any) {
+      setConfigMsg("错误：" + (e?.message || String(e)));
+    } finally {
+      setSavingConfig(false);
+    }
+  }
+
+  async function resetConfig() {
+    setSavingConfig(true);
+    setConfigMsg("");
+    try {
+      const r = await fetch("/api/admin/config", { method: "POST" });
+      const d = await r.json();
+      if (r.ok) {
+        setConfig(d.config);
+        setConfigMsg("已重置为默认值");
+        loadData();
+      }
+    } finally {
+      setSavingConfig(false);
+    }
   }
 
   async function loadVoices() {
@@ -194,6 +247,84 @@ export default function AdminPage() {
         </div>
         <p className="notice" style={{ marginTop: 12 }}>
           注：统计为进程内存级，重启清零；生产环境建议接入 Redis / 数据库持久化。
+        </p>
+      </div>
+
+      {/* 运行时配置 */}
+      <div className="card">
+        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 14 }}>
+          <b>运行时配置</b>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button className="btn ghost small" onClick={resetConfig} disabled={savingConfig}>
+              重置默认
+            </button>
+            <button className="btn small" onClick={saveConfig} disabled={savingConfig}>
+              {savingConfig ? "保存中…" : "保存"}
+            </button>
+          </div>
+        </div>
+        {config && (
+          <div className="row">
+            <div className="field">
+              <label>单段最大字数（分段大小）</label>
+              <input
+                type="number"
+                value={config.chunkMax}
+                min={100}
+                max={2000}
+                onChange={(e) =>
+                  setConfig({ ...config, chunkMax: parseInt(e.target.value || "0", 10) })
+                }
+              />
+            </div>
+            <div className="field">
+              <label>并发合成段数</label>
+              <input
+                type="number"
+                value={config.concurrency}
+                min={1}
+                max={8}
+                onChange={(e) =>
+                  setConfig({ ...config, concurrency: parseInt(e.target.value || "0", 10) })
+                }
+              />
+            </div>
+            <div className="field">
+              <label>未登录字数上限</label>
+              <input
+                type="number"
+                value={config.guestMaxChars}
+                min={100}
+                max={100000}
+                onChange={(e) =>
+                  setConfig({ ...config, guestMaxChars: parseInt(e.target.value || "0", 10) })
+                }
+              />
+            </div>
+            <div className="field">
+              <label>登录用户字数上限</label>
+              <input
+                type="number"
+                value={config.userMaxChars}
+                min={100}
+                max={1000000}
+                onChange={(e) =>
+                  setConfig({ ...config, userMaxChars: parseInt(e.target.value || "0", 10) })
+                }
+              />
+            </div>
+          </div>
+        )}
+        {configMsg && (
+          <div
+            className="notice"
+            style={{ marginTop: 12, color: configMsg.startsWith("错误") ? "var(--danger)" : "var(--accent-2)" }}
+          >
+            {configMsg}
+          </div>
+        )}
+        <p className="notice" style={{ marginTop: 12 }}>
+          范围：单段 100~2000、并发 1~8、字数上限 100 起。内存级配置，重启恢复为环境变量默认值。
         </p>
       </div>
 
